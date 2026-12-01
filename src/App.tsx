@@ -470,7 +470,7 @@ export default function App() {
 
           {activeTab === 'iuran' && (
              <Panel title="Data Lengkap Iuran" subtitle={`Tahun ${selectedYear}`}>
-               <IuranTable residents={residents} payments={payments} year={selectedYear} isAdmin={!!appUser?.isActive} onSync={fetchData} settings={settings} />
+               <IuranTable residents={residents} payments={payments} year={selectedYear} isAdmin={!!appUser?.isActive} onSync={fetchData} settings={settings} editorName={user?.displayName || user?.email?.split('@')[0] || 'Admin'} />
              </Panel>
           )}
 
@@ -711,7 +711,7 @@ function IuranStatsSummary({ residents, payments, year, defaultIuran }: { reside
   );
 }
 
-function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { residents: Resident[], payments: Payment[], year: number, isAdmin: boolean, onSync: () => void, settings: AppSettings | null }) {
+function IuranTable({ residents, payments, year, isAdmin, onSync, settings, editorName }: { residents: Resident[], payments: Payment[], year: number, isAdmin: boolean, onSync: () => void, settings: AppSettings | null, editorName: string }) {
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
   const [editAmount, setEditAmount] = useState<string>('');
   const [isUpdating, setIsUpdating] = useState(false);
@@ -876,7 +876,7 @@ function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { 
                       />
                     </div>
                     <p className="text-[10px] text-slate-400 font-bold italic text-center px-4 leading-relaxed">
-                      Isi 0 kalau transaksi ini salah. Catatan di Buku Kas ikut berubah.
+                      Isi 0 kalau transaksi ini salah. Edit untuk bulan yang sudah lewat tidak mengubah pemasukan bulan ini, hanya saldo kas. Setiap edit tercatat di Riwayat Edit (Buku Kas).
                     </p>
                   </div>
 
@@ -896,7 +896,7 @@ function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { 
                           const res = await fetch(`/api/payments/${editingPayment.id}/amount`, {
                             method: 'PUT',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ amount: Number(editAmount) })
+                            body: JSON.stringify({ amount: Number(editAmount), editedBy: editorName })
                           });
                           if (res.ok) {
                             onSync();
@@ -1464,6 +1464,12 @@ function CashBookModule({ cashEntries, isAdmin, onSync }: { cashEntries: CashEnt
     return result.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [cashEntries, filterMonth, filterYear]);
 
+  const editHistory = useMemo(() => {
+    return cashEntries
+      .filter(e => e.category === 'Koreksi Iuran' || e.category === 'Riwayat Edit')
+      .sort((a, b) => new Date(b.createdAt || b.date).getTime() - new Date(a.createdAt || a.date).getTime());
+  }, [cashEntries]);
+
   const stats = useMemo(() => {
     const totalIncome = filteredData.filter(e => e.type === 'income').reduce((acc, curr) => acc + curr.amount, 0);
     const totalExpense = filteredData.filter(e => e.type === 'expense').reduce((acc, curr) => acc + curr.amount, 0);
@@ -1853,6 +1859,23 @@ function CashBookModule({ cashEntries, isAdmin, onSync }: { cashEntries: CashEnt
         </div>
       </div>
       
+      {editHistory.length > 0 && (
+        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6">
+          <h3 className="text-sm font-black text-slate-700 uppercase tracking-widest mb-1">Riwayat Edit Iuran</h3>
+          <p className="text-[11px] text-slate-400 mb-4">Setiap perubahan nominal iuran beserta siapa yang mengedit.</p>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {editHistory.map(h => (
+              <div key={h.id} className="flex flex-col md:flex-row md:items-center justify-between gap-1 text-[11px] border-b border-slate-50 pb-2">
+                <span className="font-bold text-slate-600">{h.description}</span>
+                <span className="font-mono text-slate-400 shrink-0">
+                  {h.createdAt ? format(new Date(h.createdAt), 'dd/MM/yyyy HH:mm') : format(new Date(h.date), 'dd/MM/yyyy')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="bg-slate-900 rounded-3xl p-8 text-white flex flex-col md:flex-row justify-between items-center gap-6">
          <div>
             <p className="text-slate-400 font-bold text-[10px] uppercase tracking-[0.2em] mb-1">Status Keuangan Terakhir</p>

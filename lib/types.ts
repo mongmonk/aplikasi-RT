@@ -32,6 +32,7 @@ export interface CashEntry {
   amount: number;
   category: string;
   paymentId?: string; // Linked to a payment
+  createdAt?: string;
   isGrouped?: boolean; // UI only consolidation flag
   underlyingIds?: string[]; // IDs of the combined cash entries
 }

@@ -262,20 +262,60 @@ app.put("/api/cash-book/:id", async (req, res) => {
   }
 });
 
-// Ubah nominal iuran (boleh 0 kalau salah catat). Iuran tidak dihapus; catatan kas yang terkait ikut diubah.
+// Ubah nominal iuran (boleh 0 kalau salah catat). Iuran tidak dihapus dan tidak ada tabel baru.
+// - Iuran bulan ini (atau yang akan datang): catatan kas iuran bulan ini ikut berubah.
+// - Iuran bulan yang sudah lewat: catatan kas lama TIDAK disentuh, selisihnya dicatat sebagai
+//   koreksi bertanggal akhir bulan iuran itu, jadi pemasukan bulan ini tetap, hanya saldo kas utama yang berubah.
+// Setiap edit selalu meninggalkan satu baris riwayat di cash_book (siapa, sebelum, sesudah).
+const NAMA_BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const rupiah = (n: number) => `Rp ${n.toLocaleString("id-ID")}`;
+
 app.put("/api/payments/:id/amount", async (req, res) => {
   const amount = Number(req.body?.amount);
+  const editedBy = String(req.body?.editedBy || "").trim().slice(0, 60) || "Admin";
   if (!Number.isInteger(amount) || amount < 0) return res.status(400).json({ error: "Nominal harus angka 0 atau lebih" });
   try {
-    const linked = await client.execute({ sql: "SELECT count(*) as count FROM cash_book WHERE paymentId = ?", args: [req.params.id] });
-    if (Number(linked.rows[0].count) > 1) return res.status(409).json({ error: "Iuran ini punya lebih dari satu catatan kas; ubah lewat Buku Kas" });
-    const result = await client.batch([
-      { sql: "UPDATE payments SET amount = ? WHERE id = ?", args: [amount, req.params.id] },
-      { sql: "UPDATE cash_book SET amount = ? WHERE paymentId = ?", args: [amount, req.params.id] }
-    ]);
-    if (result[0].rowsAffected === 0) return res.status(404).json({ error: "Iuran tidak ditemukan" });
-    res.json({ success: true });
+    const found = await client.execute({ sql: "SELECT id, residentName, year, months, amount FROM payments WHERE id = ?", args: [req.params.id] });
+    const payment = found.rows[0];
+    if (!payment) return res.status(404).json({ error: "Iuran tidak ditemukan" });
+
+    const oldAmount = Number(payment.amount);
+    if (amount === oldAmount) return res.status(400).json({ error: "Nominalnya sama dengan yang sekarang" });
+    const year = Number(payment.year);
+    const months: number[] = JSON.parse(payment.months as string);
+    const lastMonth = Math.max(...months);
+    const periodLabel = `${months.map(m => NAMA_BULAN[m - 1].toUpperCase()).join(", ")} ${year}`;
+
+    // Bulan sekarang menurut WIB
+    const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+    const nowIndex = nowWib.getUTCFullYear() * 12 + (nowWib.getUTCMonth() + 1);
+    const isPastMonth = year * 12 + lastMonth < nowIndex;
+    const today = nowWib.toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const summary = `${rupiah(oldAmount)} → ${rupiah(amount)}, diedit oleh ${editedBy}`;
+
+    const statements: any[] = [{ sql: "UPDATE payments SET amount = ? WHERE id = ?", args: [amount, req.params.id] }];
+
+    if (isPastMonth) {
+      const lastDay = new Date(Date.UTC(year, lastMonth, 0)).toISOString().slice(0, 10);
+      statements.push({
+        sql: "INSERT INTO cash_book (id, description, date, type, amount, category, paymentId, createdAt) VALUES (?, ?, ?, 'income', ?, 'Koreksi Iuran', NULL, ?)",
+        args: [crypto.randomUUID(), `KOREKSI IURAN ${periodLabel} (${payment.residentName}): ${summary}`, lastDay, amount - oldAmount, nowIso]
+      });
+    } else {
+      const linked = await client.execute({ sql: "SELECT count(*) as count FROM cash_book WHERE paymentId = ?", args: [req.params.id] });
+      if (Number(linked.rows[0].count) > 1) return res.status(409).json({ error: "Iuran ini punya lebih dari satu catatan kas; ubah lewat Buku Kas" });
+      statements.push({ sql: "UPDATE cash_book SET amount = ? WHERE paymentId = ?", args: [amount, req.params.id] });
+      statements.push({
+        sql: "INSERT INTO cash_book (id, description, date, type, amount, category, paymentId, createdAt) VALUES (?, ?, ?, 'income', 0, 'Riwayat Edit', NULL, ?)",
+        args: [crypto.randomUUID(), `EDIT IURAN ${periodLabel} (${payment.residentName}): ${summary}`, today, nowIso]
+      });
+    }
+
+    await client.batch(statements);
+    res.json({ success: true, mode: isPastMonth ? "koreksi" : "langsung" });
   } catch (error) {
+    console.error(error);
     res.status(500).json({ error: "Failed to update payment amount" });
   }
 });
