@@ -262,6 +262,24 @@ app.put("/api/cash-book/:id", async (req, res) => {
   }
 });
 
+// Ubah nominal iuran (boleh 0 kalau salah catat). Iuran tidak dihapus; catatan kas yang terkait ikut diubah.
+app.put("/api/payments/:id/amount", async (req, res) => {
+  const amount = Number(req.body?.amount);
+  if (!Number.isInteger(amount) || amount < 0) return res.status(400).json({ error: "Nominal harus angka 0 atau lebih" });
+  try {
+    const linked = await client.execute({ sql: "SELECT count(*) as count FROM cash_book WHERE paymentId = ?", args: [req.params.id] });
+    if (Number(linked.rows[0].count) > 1) return res.status(409).json({ error: "Iuran ini punya lebih dari satu catatan kas; ubah lewat Buku Kas" });
+    const result = await client.batch([
+      { sql: "UPDATE payments SET amount = ? WHERE id = ?", args: [amount, req.params.id] },
+      { sql: "UPDATE cash_book SET amount = ? WHERE paymentId = ?", args: [amount, req.params.id] }
+    ]);
+    if (result[0].rowsAffected === 0) return res.status(404).json({ error: "Iuran tidak ditemukan" });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to update payment amount" });
+  }
+});
+
 // Bulk Delete helper for iuran
 app.post("/api/payments/cleanup", async (req, res) => {
   const { paymentId } = req.body;

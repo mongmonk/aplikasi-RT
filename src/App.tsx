@@ -626,7 +626,7 @@ function IuranStatsSummary({ residents, payments, year, defaultIuran }: { reside
 
   const monthlyStats = MONTHS.map(m => {
     const paid = residents.filter(r =>
-      yearPayments.some(p => p.residentId === r.id && p.months.includes(m.id))
+      yearPayments.some(p => p.residentId === r.id && p.amount > 0 && p.months.includes(m.id))
     ).length;
     return { ...m, paid, total: residents.length, pct: residents.length > 0 ? Math.round((paid / residents.length) * 100) : 0 };
   });
@@ -713,8 +713,8 @@ function IuranStatsSummary({ residents, payments, year, defaultIuran }: { reside
 
 function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { residents: Resident[], payments: Payment[], year: number, isAdmin: boolean, onSync: () => void, settings: AppSettings | null }) {
   const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editAmount, setEditAmount] = useState<string>('');
+  const [isUpdating, setIsUpdating] = useState(false);
 
   // Quick Add State
   const [quickAdd, setQuickAdd] = useState<{resident: Resident, month: number} | null>(null);
@@ -768,7 +768,12 @@ function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { 
                     {amount > 0 ? (
                       <button 
                         disabled={!isAdmin}
-                        onClick={() => isAdmin && payment && setEditingPayment(payment)}
+                        onClick={() => {
+                          if (isAdmin && payment) {
+                            setEditingPayment(payment);
+                            setEditAmount(String(payment.amount));
+                          }
+                        }}
                         className={`font-bold text-[10px] whitespace-nowrap transition-all ${isAdmin ? 'text-blue-600 hover:text-blue-800 hover:scale-110 cursor-pointer underline decoration-blue-200 underline-offset-2' : 'text-blue-600 cursor-default'}`}
                       >
                         {amount.toLocaleString('id-ID')}
@@ -808,8 +813,7 @@ function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { 
         onOpenChange={(open) => {
           if (!open) {
             setEditingPayment(null);
-            setConfirmDelete(false);
-            setIsDeleting(false);
+            setIsUpdating(false);
           }
         }}
       >
@@ -856,64 +860,66 @@ function IuranTable({ residents, payments, year, isAdmin, onSync, settings }: { 
                 </div>
 
                 <div className="space-y-4">
-                  <p className="text-[10px] text-rose-500 font-bold italic text-center px-6 leading-relaxed">
-                    * Untuk mengedit, harap hapus transaksi ini dan input ulang dengan data yang benar agar sistem penomoran dan saldo tetap akurat.
-                  </p>
-                  
-                  <div className="grid gap-2">
-                    {!confirmDelete ? (
-                      <Button 
-                        variant="destructive" 
-                        className="w-full h-14 font-black rounded-2xl bg-rose-50 text-rose-500 hover:bg-rose-100 border-none shadow-none transition-all group"
-                        onClick={() => setConfirmDelete(true)}
-                      >
-                        <Trash2 className="w-5 h-5 mr-3 group-hover:scale-110 transition-transform" /> 
-                        Hapus Transaksi
-                      </Button>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        <Button 
-                          variant="ghost" 
-                          className="h-14 font-bold rounded-2xl text-slate-400"
-                          onClick={() => setConfirmDelete(false)}
-                          disabled={isDeleting}
-                        >
-                          Batal
-                        </Button>
-                        <Button 
-                          variant="destructive" 
-                          className="h-14 font-black rounded-2xl bg-rose-600 text-white shadow-lg shadow-rose-200"
-                          disabled={isDeleting}
-                          onClick={async () => {
-                            setIsDeleting(true);
-                            try {
-                              const res = await fetch('/api/payments/cleanup', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ paymentId: editingPayment.id })
-                              });
-                              if (res.ok) {
-                                onSync();
-                                setEditingPayment(null);
-                                setConfirmDelete(false);
-                              }
-                            } catch (error) {
-                              console.error("Delete error:", error);
-                              alert("Gagal menghapus transaksi.");
-                            } finally {
-                              setIsDeleting(false);
-                            }
-                          }}
-                        >
-                          {isDeleting ? "Menghapus..." : "Ya, Hapus"}
-                        </Button>
+                  <div className="space-y-2">
+                    <label className="text-slate-400 font-bold uppercase tracking-[0.15em] text-[9px] pl-1">Ubah Nominal</label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-5 flex items-center pointer-events-none">
+                        <span className="text-slate-400 font-black text-lg">Rp</span>
                       </div>
-                    )}
-                    <Button 
-                      variant="ghost" 
-                      className="w-full h-12 font-bold text-slate-400 text-xs" 
+                      <Input
+                        type="number"
+                        min={0}
+                        inputMode="numeric"
+                        value={editAmount}
+                        onChange={e => setEditAmount(e.target.value)}
+                        className="pl-14 h-16 text-2xl font-black bg-white border-2 border-slate-100 rounded-2xl focus:border-blue-500 focus:ring-4 focus:ring-blue-100 transition-all text-slate-800"
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400 font-bold italic text-center px-4 leading-relaxed">
+                      Isi 0 kalau transaksi ini salah. Catatan di Buku Kas ikut berubah.
+                    </p>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <Button
+                      className="w-full h-14 font-black rounded-2xl bg-blue-600 text-white hover:bg-blue-700 shadow-lg shadow-blue-200 transition-all active:scale-[0.98]"
+                      disabled={
+                        isUpdating ||
+                        editAmount.trim() === '' ||
+                        !Number.isInteger(Number(editAmount)) ||
+                        Number(editAmount) < 0 ||
+                        Number(editAmount) === editingPayment.amount
+                      }
+                      onClick={async () => {
+                        setIsUpdating(true);
+                        try {
+                          const res = await fetch(`/api/payments/${editingPayment.id}/amount`, {
+                            method: 'PUT',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ amount: Number(editAmount) })
+                          });
+                          if (res.ok) {
+                            onSync();
+                            setEditingPayment(null);
+                          } else {
+                            const body = await res.json().catch(() => null);
+                            alert(body?.error || "Gagal menyimpan nominal.");
+                          }
+                        } catch (error) {
+                          console.error("Update error:", error);
+                          alert("Gagal menyimpan nominal.");
+                        } finally {
+                          setIsUpdating(false);
+                        }
+                      }}
+                    >
+                      {isUpdating ? "Menyimpan..." : "Simpan Nominal"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="w-full h-12 font-bold text-slate-400 text-xs"
                       onClick={() => setEditingPayment(null)}
-                      disabled={isDeleting}
+                      disabled={isUpdating}
                     >
                       Tutup
                     </Button>
@@ -2546,7 +2552,8 @@ function LegacyImporter({ settings, residents, payments, onSync }: { settings: A
               // Local duplicate check
               const isDuplicate = payments.some(p => 
                 p.residentId === residentId && 
-                p.year === mi.year && 
+                p.year === mi.year &&
+                p.amount > 0 &&
                 p.months.includes(mi.month)
               );
 
